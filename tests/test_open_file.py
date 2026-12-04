@@ -156,3 +156,18 @@ def test_concurrent_settings_writers_keep_every_key(tmp_path, monkeypatch):
         t.join()
     assert json.loads(config_file.read_text())["keep_versions"] == 7
     assert not list(tmp_path.glob(".settings-*.json"))  # no temp files left behind
+
+
+def test_saving_preferences_keeps_newer_last_build(tmp_path, monkeypatch):
+    config_file = tmp_path / "settings.json"
+    monkeypatch.setattr(settings, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CONFIG_FILE", config_file)
+    settings.record_last_build({}, tmp_path / "build-a")
+    gui = settings.load()                                # GUI starts with A
+    settings.record_last_build({}, tmp_path / "build-b")  # then the CLI runs B
+    gui["branch_filter"] = "stable"                      # and the GUI saves a preference
+    settings.save(gui)
+    stored = json.loads(config_file.read_text())
+    assert stored["last_build"] == str(tmp_path / "build-b")
+    assert stored["branch_filter"] == "stable"
+    assert gui["last_build"] == str(tmp_path / "build-b")  # caller brought up to date

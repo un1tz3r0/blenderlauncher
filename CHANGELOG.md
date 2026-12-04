@@ -31,6 +31,8 @@ All notable changes to this project will be documented in this file.
   resolves it, falling back to the newest extracted build.
   Settings writes are now atomic (temp file + rename) and serialized with a
   lock, so a GUI and CLI writing at once cannot lose each other's keys.
+  Saving preferences keeps the stored `last_build`, so the GUI's startup copy
+  cannot overwrite a newer build the CLI recorded.
 - **CLI File Argument:** `blenderlauncher-cli [FILE]` opens a `.blend` file with
   the build it launches; `--recent/-R` uses the most recently used build without
   scraping or downloading.

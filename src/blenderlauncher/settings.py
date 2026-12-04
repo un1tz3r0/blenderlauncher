@@ -136,9 +136,32 @@ def _write(settings):
         raise
 
 
+# Keys only `record_last_build()` writes. A front-end saving its preferences
+# keeps whatever is on disk for them instead of its own possibly stale copy:
+# the CLI may have recorded a newer build since the GUI loaded its settings.
+_RECORDED_KEYS = ("last_build",)
+
+
+def _read_stored():
+    """The settings file's contents as stored (no defaults), {} if missing or unreadable."""
+    try:
+        with open(CONFIG_FILE) as f:
+            stored = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}  # writes are atomic, so unreadable means corrupt, not mid-write
+    return stored if isinstance(stored, dict) else {}
+
+
 def save(settings):
-    """Save settings to disk."""
+    """Save settings to disk.
+
+    Keys that `record_last_build()` maintains keep their stored values, which
+    are also copied back into `settings` so the caller stays current."""
     with _locked():
+        stored = _read_stored()
+        for key in _RECORDED_KEYS:
+            if key in stored:
+                settings[key] = stored[key]
         _write(settings)
 
 
@@ -155,13 +178,7 @@ def record_last_build(settings, extract_path):
     settings["last_build"] = value
     try:
         with _locked():
-            try:
-                with open(CONFIG_FILE) as f:
-                    stored = json.load(f)
-            except FileNotFoundError:
-                stored = {}
-            except json.JSONDecodeError:
-                stored = {}  # unreadable anyway; writes are atomic, so not a race
+            stored = _read_stored()
             stored["last_build"] = value
             _write(stored)
     except OSError as e:
