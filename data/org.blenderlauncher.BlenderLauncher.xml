@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- shared-mime-info already maps *.blend to application/x-blender. Blender's
+     numbered backups (.blend1, .blend2, ...) only match by content, and not at
+     all when compressed, so give them the same type by name. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-blender">
+    <glob pattern="*.blend[0-9]"/>
+    <glob pattern="*.blend[0-9][0-9]"/>
+  </mime-type>
+</mime-info>

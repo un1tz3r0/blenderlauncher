@@ -1,7 +1,15 @@
+import contextlib
 import json
 import os
 import pathlib
 import shlex
+import sys
+import tempfile
+
+try:
+    import fcntl
+except ImportError:  # not POSIX: writes stay atomic, just not serialized
+    fcntl = None
 
 
 def _contract_home(path):
@@ -69,6 +77,9 @@ DEFAULTS = {
     "branch_filter": "all",
     # None: auto-detect from the platform we are running on (core.detect_os)
     "filter_os": None,
+    # extract directory of the build last launched or fetched; documents opened
+    # with "Open with most recently used build" go to it
+    "last_build": None,
 }
 
 CONFIG_DIR = config_dir()
@@ -91,8 +102,86 @@ def load():
     return settings
 
 
-def save(settings):
-    """Save settings to disk."""
+@contextlib.contextmanager
+def _locked():
+    """Hold an exclusive lock that serializes settings writers.
+
+    The GUI and the CLI (or two GUI instances) can write at the same time; the
+    lock keeps a read-modify-write such as `record_last_build()` from
+    interleaving with another write."""
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    with open(CONFIG_FILE, "w") as f:
-        json.dump(settings, f, indent=2)
+    if fcntl is None:
+        yield
+        return
+    with open(CONFIG_DIR / ".settings.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _write(settings):
+    """Replace the settings file atomically, so no reader ever sees it half written."""
+    fd, tmp = tempfile.mkstemp(dir=CONFIG_DIR, prefix=".settings-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(settings, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, CONFIG_FILE)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+# Keys only `record_last_build()` writes. A front-end saving its preferences
+# keeps whatever is on disk for them instead of its own possibly stale copy:
+# the CLI may have recorded a newer build since the GUI loaded its settings.
+_RECORDED_KEYS = ("last_build",)
+
+
+def _read_stored():
+    """The settings file's contents as stored (no defaults), {} if missing or unreadable."""
+    try:
+        with open(CONFIG_FILE) as f:
+            stored = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}  # writes are atomic, so unreadable means corrupt, not mid-write
+    return stored if isinstance(stored, dict) else {}
+
+
+def save(settings):
+    """Save settings to disk.
+
+    Keys that `record_last_build()` maintains keep their stored values, which
+    are also copied back into `settings` so the caller stays current."""
+    with _locked():
+        stored = _read_stored()
+        for key in _RECORDED_KEYS:
+            if key in stored:
+                settings[key] = stored[key]
+        _write(settings)
+
+
+def record_last_build(settings, extract_path):
+    """Remember `extract_path` as the most recently used build.
+
+    Updates `settings` in place, so a front-end holding the loaded dict stays in
+    sync, but writes only this key to disk: launching a build should not freeze
+    the other defaults into the file or save options given on the command line.
+
+    Best effort: a write failure is reported on stderr and returns False rather
+    than getting in the way of the launch it records."""
+    value = _contract_home(extract_path)
+    settings["last_build"] = value
+    try:
+        with _locked():
+            stored = _read_stored()
+            stored["last_build"] = value
+            _write(stored)
+    except OSError as e:
+        print(f"Warning: could not record the last used build in {CONFIG_FILE}: {e}", file=sys.stderr)
+        return False
+    return True

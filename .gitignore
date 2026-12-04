@@ -9,3 +9,4 @@ flatpak-build
 .venv/
 flatpak-requirements.txt
 *.flatpak
+build/

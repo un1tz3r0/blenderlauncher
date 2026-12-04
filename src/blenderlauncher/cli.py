@@ -172,11 +172,12 @@ def cleanup_old_builds(download_dir, keep, os_filter, protect=None):
             print(f"Warning: could not clean up {build.display_name}: {err}", file=sys.stderr)
 
 
-async def run_blender(extract_path):
+async def run_blender(extract_path, blend_file=None):
     """Launch Blender and wait for it, without blocking the event loop."""
-    print(f"Running {pathlib.Path(extract_path) / 'blender'}")
+    opening = f" {blend_file}" if blend_file else ""
+    print(f"Running {pathlib.Path(extract_path) / 'blender'}{opening}")
     sys.stdout.flush()  # keep our output ahead of the child's
-    proc = core.launch_blender(extract_path)
+    proc = core.launch_blender(extract_path, blend_file)
     return await asyncio.to_thread(proc.wait)
 
 
@@ -257,12 +258,42 @@ def build_parser(config):
         help="Show a numbered list of builds, in the same order used by --last/-l",
     )
     parser.add_argument(
+        "-R",
+        "--recent",
+        action="store_true",
+        help=(
+            "Use the most recently launched or fetched build instead of the "
+            "newest one; nothing is downloaded"
+        ),
+    )
+    parser.add_argument(
         "-v", "--verbose", action="store_true", help="Enable verbose output"
+    )
+    parser.add_argument(
+        "blend_file",
+        nargs="?",
+        type=pathlib.Path,
+        help="A .blend file (or .blend1, ... backup) for Blender to open",
     )
     return parser
 
 
-async def async_main(args):
+def run_recent(args, config):
+    """`--recent`: run the most recently used build, without touching the network."""
+    extract_path = core.recent_build_dir(
+        args.download_dir, config["last_build"], os_filter=args.os_filter
+    )
+    if extract_path is None:
+        print("No extracted build found to use.", file=sys.stderr)
+        return 1
+    if args.no_run:
+        print(pathlib.Path(extract_path) / "blender")
+        return 0
+    settings.record_last_build(config, extract_path)
+    return asyncio.run(run_blender(extract_path, args.blend_file))
+
+
+async def async_main(args, config):
     builds = await gather_builds(
         args.download_dir,
         os_filter=args.os_filter,
@@ -314,11 +345,12 @@ async def async_main(args):
                     args.os_filter,
                     protect=build.filename,
                 )
+            settings.record_last_build(config, extract_path)
             if args.no_run:
                 print(pathlib.Path(extract_path) / "blender")
                 return 0
 
-            status = await run_blender(extract_path)
+            status = await run_blender(extract_path, args.blend_file)
             if status != 0:
                 raise RuntimeError(f"Blender exited with status {status}")
             print("Blender exited normally.")
@@ -335,9 +367,14 @@ async def async_main(args):
 
 def main(argv=None):
     config = settings.load()
-    args = build_parser(config).parse_args(argv)
+    parser = build_parser(config)
+    args = parser.parse_args(argv)
+    if args.blend_file is not None and not args.blend_file.is_file():
+        parser.error(f"no such file: {args.blend_file}")
     try:
-        return asyncio.run(async_main(args))
+        if args.recent:
+            return run_recent(args, config)
+        return asyncio.run(async_main(args, config))
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)
         return 130

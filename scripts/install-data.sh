@@ -10,7 +10,12 @@ source "$(dirname "$(realpath "$0")")/common.sh"
 
 SHARE_DIR="${1:?usage: $0 SHARE_DIR}"
 
-install -Dm644 "data/$APP_ID.desktop" "$SHARE_DIR/applications/$APP_ID.desktop"
+# every desktop entry: the app itself and the extra "Open With" choices
+for desktop in "data/$APP_ID".desktop "data/$APP_ID".*.desktop; do
+    install -Dm644 "$desktop" "$SHARE_DIR/applications/${desktop##*/}"
+done
+# .blend1, .blend2, ... backups as application/x-blender
+install -Dm644 "data/$APP_ID.xml" "$SHARE_DIR/mime/packages/$APP_ID.xml"
 install -Dm644 "data/$APP_ID.metainfo.xml" "$SHARE_DIR/metainfo/$APP_ID.metainfo.xml"
 
 # icons/ holds the artwork and the PNG sizes mkicons.sh renders from it

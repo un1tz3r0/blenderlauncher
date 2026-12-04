@@ -48,6 +48,31 @@ uv sync
 uv run blenderlauncher-gui
 ```
 
+### One-step install from source
+
+`install-ubuntu.sh` installs any missing distro packages (with `sudo` when not
+root), builds the package into a private virtualenv, and installs the
+`blenderlauncher-gui` / `blenderlauncher-cli` commands, desktop entries, icons and
+`.blend` file associations. Despite the name it handles Debian/Ubuntu (apt),
+Fedora (dnf) and Arch (pacman) and their derivatives. It installs to `~/.local`,
+or to `/usr/local` when run as root (override with `PREFIX=...`). Desktop
+entries, icons and MIME data go where the desktop looks for them —
+`$XDG_DATA_HOME` (normally `~/.local/share`), or `/usr/local/share` as root —
+whatever the prefix (override with `DATADIR=...`). For a user install it also
+makes Blender Launcher the default app for `.blend` files. A failed update keeps
+the previously installed version working.
+
+```bash
+./install-ubuntu.sh               # from a checkout: install or update
+./install-ubuntu.sh --uninstall   # remove what it installed
+```
+
+Without a checkout, it fetches the sources itself:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/un1tz3r0/blenderlauncher/main/install-ubuntu.sh | bash
+```
+
 ### Installing on desktop linux distros
 
 Use `scripts/install-desktop.sh`, it will install the python sources, icons and a `.desktop` file so that the program appears in your desktop environment's applications menu.
@@ -80,6 +105,30 @@ Launch the graphical interface to manage your Blender builds:
 blenderlauncher-gui
 ```
 
+### Opening .blend files
+
+Installing the desktop entry (`scripts/install-desktop.sh` or the Flatpak)
+registers Blender Launcher for `.blend` files and their `.blend1`, `.blend2`, …
+backups. Your file manager's *Open With* menu then offers two choices:
+
+- **Blender Launcher** shows the window with the file in the banner
+  ("Choose a version to open *file.blend* with…"). Every build's button becomes
+  *Open*, *Extract & Open* or *Download & Open*, and the chosen build starts
+  with that file instead of the default scene. The × next to the file name
+  leaves this mode.
+- **Most Recently Used Blender Build** opens the file straight away with the
+  build you last launched or downloaded, without showing the window. If no
+  build is on disk yet, it falls back to the window so you can pick one.
+
+The same is available from a terminal:
+
+```bash
+blenderlauncher-gui scene.blend                # choose a build in the window
+blenderlauncher-gui --open-recent scene.blend  # most recently used build
+blenderlauncher-cli scene.blend                # newest build, downloading if needed
+blenderlauncher-cli --recent scene.blend       # most recently used build, offline
+```
+
 ### CLI
 
 A command-line front-end is also available for quick updates and launches. It
@@ -92,6 +141,8 @@ blenderlauncher-cli --show       # numbered list of remote + local builds
 blenderlauncher-cli --last 1     # skip the newest build, e.g. when it is broken
 blenderlauncher-cli --no-run     # just print the path of the blender executable
 blenderlauncher-cli --cleanup --keep 3
+blenderlauncher-cli --recent     # run the most recently used build, no network
+blenderlauncher-cli scene.blend  # open a file with the build that gets launched
 ```
 
 The platform whose builds are considered is detected from the system you are

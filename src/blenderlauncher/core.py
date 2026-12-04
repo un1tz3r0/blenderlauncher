@@ -425,14 +425,40 @@ async def extract_build(archive_path, progress_cb=None):
     return extract_dir
 
 
-def launch_blender(blender_dir):
-    """Launch Blender from the given directory. Returns a subprocess.Popen."""
+def launch_blender(blender_dir, blend_file=None):
+    """Launch Blender from the given directory. Returns a subprocess.Popen.
+
+    With `blend_file`, Blender opens that document instead of the startup scene."""
     import subprocess
 
     blender_path = pathlib.Path(blender_dir) / "blender"
     if not blender_path.exists():
         raise FileNotFoundError(f"Blender executable not found: {blender_path}")
-    return subprocess.Popen([str(blender_path)])
+    args = [str(blender_path)]
+    if blend_file is not None:
+        # absolute, so it can never be mistaken for an option. (Blender's "--"
+        # would not help: it hands everything after it to Python's sys.argv.)
+        args.append(str(pathlib.Path(blend_file).absolute()))
+    return subprocess.Popen(args)
+
+
+def recent_build_dir(download_dir, last_build=None, os_filter=None):
+    """Directory of the build to use for "open with the most recent build".
+
+    That is `last_build` (the build last launched or fetched, as recorded in the
+    settings) while it is still on disk, otherwise the newest extracted local
+    build. Returns None when there is no extracted build at all."""
+    if last_build and (pathlib.Path(last_build).expanduser() / "blender").exists():
+        return pathlib.Path(last_build).expanduser()
+    # an interrupted extraction leaves a directory without the executable
+    extracted = [
+        b
+        for b in find_local_builds(download_dir, os_filter=os_filter).values()
+        if b.extracted and (pathlib.Path(b.extract_path) / "blender").exists()
+    ]
+    if not extracted:
+        return None
+    return max(extracted, key=lambda b: b.sort_key).extract_path
 
 
 def delete_build(build):
