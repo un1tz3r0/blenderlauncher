@@ -38,6 +38,48 @@ def load_css():
         )
 
 
+# Blender processes being watched. Holding the Popen objects stops Python's
+# subprocess module from reaping them (it reaps dropped, still-running children
+# the next time it starts one), which would leave GLib's watch nothing to wait on.
+_watched = set()
+
+
+def watch_blender(proc, on_exit):
+    """Call `on_exit(pid, status)` from the GLib main loop when `proc` exits."""
+    _watched.add(proc)
+
+    def _exited(pid, status):
+        _watched.discard(proc)
+        on_exit(pid, status)
+
+    GLib.child_watch_add(GLib.PRIORITY_DEFAULT, proc.pid, _exited)
+
+
+def _document_icon(gfile):
+    """The (GIcon, thumbnail paintable or None) the desktop shows for a file."""
+    gicon = Gio.content_type_get_icon("application/x-blender")
+    try:
+        info = gfile.query_info("standard::icon,thumbnail::path", Gio.FileQueryInfoFlags.NONE, None)
+    except GLib.Error:
+        return gicon, None
+    gicon = info.get_icon() or gicon
+    thumbnail = None
+    thumb_path = info.get_attribute_byte_string("thumbnail::path")
+    if thumb_path:
+        try:
+            thumbnail = Gdk.Texture.new_from_filename(thumb_path)
+        except GLib.Error:
+            pass
+    return gicon, thumbnail
+
+
+def _icon_paintable(widget, gicon, size):
+    theme = Gtk.IconTheme.get_for_display(widget.get_display())
+    return theme.lookup_by_gicon(
+        gicon, size, widget.get_scale_factor(), Gtk.TextDirection.NONE, 0
+    )
+
+
 class AsyncBridge:
     """Runs an asyncio event loop in a background thread for non-blocking IO."""
 
@@ -76,6 +118,8 @@ class BuildRow(Gtk.Box):
         self._on_action = on_action
         self._on_delete = on_delete
         self._start_time = None
+        # True while the window is choosing a build to open a document with
+        self.opening = False
 
         self.add_css_class("card")
         self.add_css_class("build-row")
@@ -174,16 +218,26 @@ class BuildRow(Gtk.Box):
             self.status_icon.set_from_icon_name("network-server-symbolic")
             self.status_icon.add_css_class("status-remote")
 
+    def set_opening(self, opening):
+        """Switch the action button between launching and opening a document."""
+        self.opening = opening
+        self._update_action_button()
+
     def _update_action_button(self):
+        verb = "Open" if self.opening else "Launch"
         if self.build.extracted:
-            self.action_button.set_label("Launch")
-            self.action_button.set_icon_name("media-playback-start-symbolic")
+            label, icon = verb, "media-playback-start-symbolic"
         elif self.build.downloaded:
-            self.action_button.set_label("Extract & Launch")
-            self.action_button.set_icon_name("package-x-generic-symbolic")
+            label, icon = f"Extract & {verb}", "package-x-generic-symbolic"
         else:
-            self.action_button.set_label("Download")
-            self.action_button.set_icon_name("folder-download-symbolic")
+            label = "Download & Open" if self.opening else "Download"
+            icon = "folder-download-symbolic"
+        self.action_button.set_tooltip_text(label)
+        if self.opening:
+            # spell out that the click opens the document, not just Blender
+            self.action_button.set_child(Adw.ButtonContent(icon_name=icon, label=label))
+        else:
+            self.action_button.set_icon_name(icon)
 
     def _on_action_clicked(self, button):
         self._on_action(self)
@@ -324,6 +378,27 @@ class BlenderLauncherWindow(Adw.ApplicationWindow):
         self.banner.set_valign(Gtk.Align.START)
         self.banner.add_css_class("splash-banner")
 
+        # shown under the banner title while choosing a build to open a document
+        self._open_file = None
+        self._open_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._open_box.set_halign(Gtk.Align.CENTER)
+        self._open_box.add_css_class("open-file-label")
+        self._open_icon = Gtk.Image()
+        self._open_box.append(self._open_icon)
+        self._open_name = Gtk.Label()
+        self._open_name.add_css_class("heading")
+        self._open_name.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        self._open_name.set_max_width_chars(40)
+        self._open_box.append(self._open_name)
+        self._open_box.append(Gtk.Label(label="with\u2026"))
+        cancel_open = Gtk.Button(icon_name="window-close-symbolic")
+        cancel_open.add_css_class("flat")
+        cancel_open.add_css_class("circular")
+        cancel_open.set_valign(Gtk.Align.CENTER)
+        cancel_open.set_tooltip_text("Don\u2019t open a file, just launch Blender")
+        cancel_open.connect("clicked", lambda _b: self.set_open_file(None))
+        self._open_box.append(cancel_open)
+
         splash_overlay = Gtk.Overlay()
         splash_overlay.set_child(self.banner)
         main_box.append(splash_overlay)
@@ -441,8 +516,56 @@ class BlenderLauncherWindow(Adw.ApplicationWindow):
 
         for build in visible:
             row = BuildRow(build, self._on_build_action, self._on_build_delete)
+            row.set_opening(self._open_file is not None)
             self.list_box.append(row)
             self._build_rows.append(row)
+
+    def set_open_file(self, path):
+        """Enter (path) or leave (None) the mode that picks a build to open a document.
+
+        The banner shows the document and every build's action opens it."""
+        self._open_file = pathlib.Path(path) if path is not None else None
+        if self._open_file is None:
+            self.banner.remove_css_class("opening")
+            self.banner.set_paintable(None)
+            self.banner.set_icon_name(APP_ID)
+            self.banner.set_title(APP_NAME)
+            self.banner.set_description(APP_SUMMARY)
+            self.banner.set_child(None)
+            self.set_title(APP_NAME)
+        else:
+            gfile = Gio.File.new_for_path(str(self._open_file))
+            gicon, thumbnail = _document_icon(gfile)
+            self.banner.add_css_class("opening")
+            if thumbnail is not None:
+                self.banner.set_paintable(thumbnail)
+            else:
+                self.banner.set_paintable(_icon_paintable(self, gicon, 96))
+            self.banner.set_title("Choose a version to open")
+            self.banner.set_description(None)
+            self._open_icon.set_from_gicon(gicon)
+            self._open_name.set_label(self._open_file.name)
+            self._open_name.set_tooltip_text(str(self._open_file))
+            self.banner.set_child(self._open_box)
+            self.set_title(f"Open {self._open_file.name} \u2014 {APP_NAME}")
+        for row in self._build_rows:
+            if isinstance(row, BuildRow):
+                row.set_opening(self._open_file is not None)
+
+    def open_with_recent_build(self, path):
+        """Open `path` with the most recently used build, or let the user choose one.
+
+        Returns the Blender process when one was started."""
+        extract_path = core.recent_build_dir(
+            self.config["download_dir"],
+            self.config["last_build"],
+            os_filter=self.config["filter_os"] or core.detect_os(),
+        )
+        if extract_path is None:
+            self.set_open_file(path)
+            self._show_toast("No Blender build has been used yet \u2014 choose one")
+            return None
+        return self._start_blender(extract_path, path)
 
     def _rebuild_branch_menu(self):
         """Rebuild the branch filter dropdown menu from `self._known_branches`."""
@@ -476,12 +599,14 @@ class BlenderLauncherWindow(Adw.ApplicationWindow):
     def _on_build_action(self, row):
         """Handle click on a build's action button."""
         build = row.build
+        # captured now: the user may leave open mode while a download runs
+        blend_file = self._open_file
         if build.extracted:
-            self._launch_build(row)
+            self._launch_build(row, blend_file)
         elif build.downloaded:
-            self._extract_and_launch(row)
+            self._extract_and_launch(row, blend_file)
         elif build.download_url:
-            self._download_extract_launch(row)
+            self._download_extract_launch(row, blend_file)
 
     def _on_build_delete(self, row):
         """Handle click on a build's delete button."""
@@ -506,19 +631,29 @@ class BlenderLauncherWindow(Adw.ApplicationWindow):
             except Exception as e:
                 self._show_toast(f"Error deleting: {e}")
 
-    def _launch_build(self, row):
-        """Launch an already-extracted build."""
+    def _launch_build(self, row, blend_file=None):
+        """Launch an already-extracted build, opening `blend_file` if given."""
+        row.hide_progress()
+        if self._start_blender(row.build.extract_path, blend_file) and blend_file is not None:
+            if self._open_file == blend_file:
+                self.set_open_file(None)
+
+    def _start_blender(self, extract_path, blend_file=None):
+        """Start Blender, remember the build as the most recent one, and watch it exit.
+
+        Returns the process, or None (after showing why) when it failed to start."""
         try:
-            proc = core.launch_blender(row.build.extract_path)
-            row.hide_progress()
-            self._show_toast(f"Blender launched (PID {proc.pid})")
-            # monitor exit natively through the GLib main loop
-            GLib.child_watch_add(
-                GLib.PRIORITY_DEFAULT, proc.pid, self._on_blender_exit
-            )
+            proc = core.launch_blender(extract_path, blend_file)
         except Exception as e:
-            row.hide_progress()
             self._show_toast(f"Launch failed: {e}")
+            return None
+        settings.record_last_build(self.config, extract_path)
+        if blend_file is not None:
+            self._show_toast(f"Opening {pathlib.Path(blend_file).name} (PID {proc.pid})")
+        else:
+            self._show_toast(f"Blender launched (PID {proc.pid})")
+        watch_blender(proc, self._on_blender_exit)
+        return proc
 
     def _on_blender_exit(self, pid, status):
         """Called by GLib when a launched Blender process exits."""
@@ -527,7 +662,7 @@ class BlenderLauncherWindow(Adw.ApplicationWindow):
         else:
             self._show_toast("Blender exited normally")
 
-    def _extract_and_launch(self, row):
+    def _extract_and_launch(self, row, blend_file=None):
         """Extract a downloaded archive then launch it."""
         start_time = time.monotonic()
 
@@ -556,14 +691,14 @@ class BlenderLauncherWindow(Adw.ApplicationWindow):
                 GLib.idle_add(row.refresh)
                 self._auto_cleanup_if_needed()
                 # now launch
-                GLib.idle_add(self._launch_build, row)
+                GLib.idle_add(self._launch_build, row, blend_file)
             except Exception as e:
                 GLib.idle_add(row.hide_progress)
                 GLib.idle_add(self._show_toast, f"Extraction failed: {e}")
 
         self.bridge.run(_run())
 
-    def _download_extract_launch(self, row):
+    def _download_extract_launch(self, row, blend_file=None):
         """Download, extract, and launch a remote build."""
         download_dir = pathlib.Path(self.config["download_dir"]).expanduser().absolute()
         save_path = download_dir / row.build.filename
@@ -603,7 +738,7 @@ class BlenderLauncherWindow(Adw.ApplicationWindow):
 
                 GLib.idle_add(row.refresh)
                 # proceed to extract
-                GLib.idle_add(self._extract_and_launch, row)
+                GLib.idle_add(self._extract_and_launch, row, blend_file)
             except Exception as e:
                 GLib.idle_add(row.hide_progress)
                 GLib.idle_add(self._show_toast, f"Download failed: {e}")
@@ -665,12 +800,88 @@ class BlenderLauncherApp(Adw.Application):
     """Main application class."""
 
     def __init__(self):
-        super().__init__(application_id=APP_ID)
+        super().__init__(
+            application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE
+        )
         self.bridge = AsyncBridge()
+        self.add_main_option(
+            "open-recent",
+            ord("r"),
+            GLib.OptionFlags.NONE,
+            GLib.OptionArg.NONE,
+            "Open FILE with the most recently used Blender build instead of "
+            "showing the window",
+            None,
+        )
+        self.add_main_option(
+            GLib.OPTION_REMAINING,
+            0,
+            GLib.OptionFlags.NONE,
+            GLib.OptionArg.FILENAME_ARRAY,
+            "A .blend file to open",
+            "[FILE]",
+        )
+
+    def _open_headless(self, path, command_line):
+        """Open `path` with the most recent build without showing any window.
+
+        Returns False when there is no usable build."""
+        config = settings.load()
+        extract_path = core.recent_build_dir(
+            config["download_dir"],
+            config["last_build"],
+            os_filter=config["filter_os"] or core.detect_os(),
+        )
+        if extract_path is None:
+            return False
+        try:
+            proc = core.launch_blender(extract_path, path)
+        except Exception as e:
+            command_line.printerr(f"Launch failed: {e}\n")
+            return False
+        settings.record_last_build(config, extract_path)
+        # stay alive until Blender exits: under Flatpak the sandbox, and
+        # Blender with it, is torn down once this process quits
+        self.hold()
+        watch_blender(proc, lambda *_: self.release())
+        return True
+
+    def _window(self):
+        load_css()
+        return self.get_active_window() or BlenderLauncherWindow(self, self.bridge)
 
     def do_activate(self):
-        load_css()
-        win = self.get_active_window()
-        if not win:
-            win = BlenderLauncherWindow(self, self.bridge)
+        self._window().present()
+
+    def do_command_line(self, command_line):
+        """Handle `[--open-recent] [FILE]`, from this process or a second instance."""
+        options = command_line.get_options_dict()
+        remaining = options.lookup_value(GLib.OPTION_REMAINING, GLib.VariantType.new("aay"))
+        args = remaining.get_bytestring_array() if remaining is not None else []
+        files = [command_line.create_file_for_arg(arg) for arg in args]
+        paths = [f.get_path() for f in files if f.get_path()]
+        if not paths:
+            self.activate()
+            return 0
+        path = paths[0]
+        if not pathlib.Path(path).is_file():
+            command_line.printerr(f"No such file: {path}\n")
+            self.activate()
+            return 1
+
+        if options.contains("open-recent"):
+            win = self.get_active_window()
+            if win is not None:
+                if win.open_with_recent_build(path) is None:
+                    win.present()  # fell back to choosing a build
+                return 0
+            if self._open_headless(path, command_line):
+                return 0
+            # nothing to open it with yet: let the user choose a build
+
+        win = self._window()
+        win.set_open_file(path)
+        if options.contains("open-recent"):
+            win._show_toast("No Blender build has been used yet \u2014 choose one")
         win.present()
+        return 0

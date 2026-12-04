@@ -18,9 +18,13 @@
       <li>Automatic cleanup of old versions</li>
       <li>Manual deletion of individual builds</li>
       <li>Automatic fallback to older builds if the latest crashes</li>
+      <li>Open .blend files with the most recently used build, or choose one</li>
     </ul>
   </description>
   <launchable type="desktop-id">org.blenderlauncher.BlenderLauncher.desktop</launchable>
+  <provides>
+    <mediatype>application/x-blender</mediatype>
+  </provides>
   <url type="homepage">https://github.com/un1tz3r0/blenderlauncher</url>
   <content_rating type="oars-1.1"/>
   <requires>

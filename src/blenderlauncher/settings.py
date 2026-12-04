@@ -69,6 +69,9 @@ DEFAULTS = {
     "branch_filter": "all",
     # None: auto-detect from the platform we are running on (core.detect_os)
     "filter_os": None,
+    # extract directory of the build last launched or fetched; documents opened
+    # with "Open with most recently used build" go to it
+    "last_build": None,
 }
 
 CONFIG_DIR = config_dir()
@@ -96,3 +99,22 @@ def save(settings):
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     with open(CONFIG_FILE, "w") as f:
         json.dump(settings, f, indent=2)
+
+
+def record_last_build(settings, extract_path):
+    """Remember `extract_path` as the most recently used build.
+
+    Updates `settings` in place, so a front-end holding the loaded dict stays in
+    sync, but writes only this key to disk: launching a build should not freeze
+    the other defaults into the file or save options given on the command line."""
+    value = _contract_home(extract_path)
+    settings["last_build"] = value
+    stored = {}
+    if CONFIG_FILE.exists():
+        try:
+            with open(CONFIG_FILE) as f:
+                stored = json.load(f)
+        except (json.JSONDecodeError, OSError):
+            stored = {}
+    stored["last_build"] = value
+    save(stored)

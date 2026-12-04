@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **One-Step Installer:** `install-ubuntu.sh` clones the sources when not run
+  from a checkout, installs only the missing distro packages (apt/dnf/pacman,
+  chosen from `/etc/os-release`, with minimum versions such as libadwaita 1.4),
+  builds into a virtualenv under `$PREFIX/lib/blenderlauncher` that uses the
+  distro's PyGObject, links the commands into `$PREFIX/bin` and installs the data
+  files to `~/.local` (or `/usr/local` as root). It records what it installed,
+  so `--uninstall` removes exactly that, and sets the user's default handler for
+  `.blend` files.
+- **Open .blend Files:** Blender Launcher is registered for `application/x-blender`
+  and adds a MIME glob so `.blend1`, `.blend2`, … backups get that type too. File
+  managers offer two *Open With* entries: **Blender Launcher** shows the window
+  with the document in the banner ("Choose a version to open *file* with…") and
+  the chosen build — launched, extracted or downloaded — opens it; **Most
+  Recently Used Blender Build** (`blenderlauncher-gui --open-recent FILE`, a
+  `NoDisplay` desktop entry) opens it with the last launched/fetched build
+  without a window, falling back to the window when no build is on disk. A
+  second launch forwards its file to an already-open window.
+- **Last Used Build:** A `last_build` setting records the build each front-end
+  last launched or prepared (only that key is written). `core.recent_build_dir()`
+  resolves it, falling back to the newest extracted build.
+- **CLI File Argument:** `blenderlauncher-cli [FILE]` opens a `.blend` file with
+  the build it launches; `--recent/-R` uses the most recently used build without
+  scraping or downloading.
 - **Consistency Tests:** `tests/test_consistency.py` (run with `uv run pytest`)
   checks that the desktop entry, AppStream metainfo, Flatpak manifest,
   `pyproject.toml` and the package agree on app id, name, summary, GUI command,

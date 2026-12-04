@@ -158,6 +158,16 @@ progressbar text {
     -gtk-icon-size: 48px;
 }
 
+/* choosing a build to open a document: show the document larger */
+.splash-banner.opening image.icon {
+    -gtk-icon-size: 96px;
+}
+
+/* keep the "<icon> file.blend with…" line clear of the branch filter overlay */
+.open-file-label {
+    margin-bottom: 36px;
+}
+
 /* ---- Version name ---- */
 .build-name {
     font-weight: 600;
