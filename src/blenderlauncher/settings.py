@@ -2,6 +2,7 @@ import json
 import os
 import pathlib
 import shlex
+import sys
 
 
 def _contract_home(path):
@@ -106,7 +107,10 @@ def record_last_build(settings, extract_path):
 
     Updates `settings` in place, so a front-end holding the loaded dict stays in
     sync, but writes only this key to disk: launching a build should not freeze
-    the other defaults into the file or save options given on the command line."""
+    the other defaults into the file or save options given on the command line.
+
+    Best effort: a write failure is reported on stderr and returns False rather
+    than getting in the way of the launch it records."""
     value = _contract_home(extract_path)
     settings["last_build"] = value
     stored = {}
@@ -117,4 +121,9 @@ def record_last_build(settings, extract_path):
         except (json.JSONDecodeError, OSError):
             stored = {}
     stored["last_build"] = value
-    save(stored)
+    try:
+        save(stored)
+    except OSError as e:
+        print(f"Warning: could not record the last used build in {CONFIG_FILE}: {e}", file=sys.stderr)
+        return False
+    return True

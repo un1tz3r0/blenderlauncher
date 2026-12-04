@@ -91,6 +91,19 @@ MIME=application/x-blender
 
 have() { command -v "$1" >/dev/null; }
 
+# desktop_exec_arg PATH: PATH quoted as one argument of a desktop entry's Exec key:
+# reserved characters escaped inside double quotes, % doubled, then backslashes
+# escaped again because the key's value is itself an escaped string
+desktop_exec_arg() {
+  local s=$1 bs='\'
+  s=${s//"$bs"/"$bs$bs"}
+  s=${s//'"'/"$bs\""}
+  s=${s//'`'/"$bs\`"}
+  s=${s//'$'/"$bs\$"}
+  s="\"${s//%/%%}\""
+  printf '%s' "${s//"$bs"/"$bs$bs"}"
+}
+
 refresh_caches() {
   have update-mime-database && [[ -d $SHARE/mime/packages ]] && update-mime-database "$SHARE/mime"
   have update-desktop-database && update-desktop-database -q "$SHARE/applications"
@@ -116,7 +129,7 @@ fi
 ensure_pkgs git tar desktop-file-utils shared-mime-info \
   debian: python3 python3-venv python3-gi gir1.2-gtk-4.0 'gir1.2-adw-1>=1.4' xz-utils \
   fedora: python3 python3-gobject gtk4 'libadwaita>=1.4' xz \
-  arch: python python-gobject gtk4 libadwaita xz
+  arch: python python-gobject gtk4 'libadwaita>=1.4' xz
 
 python3 - <<'EOF'
 import sys
@@ -177,6 +190,18 @@ for cmd in "${COMMANDS[@]}"; do ln -sfn "$VENV/bin/$cmd" "$PREFIX/bin/$cmd"; don
 # be recorded for --uninstall
 STAGE=$(mktemp -d)
 "$SRC/scripts/install-data.sh" "$STAGE"
+# The entries run the bare command, which a graphical session cannot find when
+# $PREFIX/bin is not on its PATH (a custom prefix, or ~/.local/bin before its
+# first login). Point them at the installed command, keeping arguments such as
+# --open-recent %f.
+GUI_EXEC=$(desktop_exec_arg "$PREFIX/bin/blenderlauncher-gui")
+for desktop in "$STAGE"/applications/*.desktop; do
+  while IFS= read -r line; do
+    [[ $line == Exec=blenderlauncher-gui* ]] && line="Exec=$GUI_EXEC${line#Exec=blenderlauncher-gui}"
+    printf '%s\n' "$line"
+  done <"$desktop" >"$desktop.new"
+  mv "$desktop.new" "$desktop"
+done
 (cd "$STAGE" && find . -type f -printf '%P\n') >"$MANIFEST"
 cp -r "$STAGE/." "$SHARE/"
 rm -rf "$STAGE"

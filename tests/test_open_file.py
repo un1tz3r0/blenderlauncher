@@ -57,6 +57,13 @@ def test_recent_build_falls_back_to_newest_extracted(tmp_path):
     assert core.recent_build_dir(tmp_path, None, os_filter="linux") == newer
 
 
+def test_recent_build_skips_incomplete_extraction(tmp_path):
+    usable = make_build(tmp_path, "blender-4.5.0-stable+v45.aaa-linux.x86_64-release", mtime=1_000)
+    broken = make_build(tmp_path, "blender-5.0.0-stable+v50.bbb-linux.x86_64-release", mtime=2_000)
+    (broken / "blender").unlink()  # extraction interrupted before the executable
+    assert core.recent_build_dir(tmp_path, None, os_filter="linux") == usable
+
+
 def test_recent_build_none_without_extracted_builds(tmp_path):
     (tmp_path / f"{BUILD}.tar.xz").touch()  # downloaded only
     assert core.recent_build_dir(tmp_path, None, os_filter="linux") is None
@@ -110,3 +117,14 @@ def test_mime_package_covers_backups():
     for name in ["a.blend1", "a.blend2", "a.blend10", "a.blend32"]:
         assert any(fnmatch.fnmatch(name, g) for g in globs), name
     assert not any(fnmatch.fnmatch("a.blend", g) for g in globs)  # already in shared-mime-info
+
+
+def test_record_last_build_failure_does_not_raise(tmp_path, monkeypatch, capsys):
+    config_dir = tmp_path / "not-a-dir"
+    config_dir.write_text("")  # a file where the config directory should be
+    monkeypatch.setattr(settings, "CONFIG_DIR", config_dir)
+    monkeypatch.setattr(settings, "CONFIG_FILE", config_dir / "settings.json")
+    loaded = dict(settings.DEFAULTS)
+    assert settings.record_last_build(loaded, tmp_path / "some-build") is False
+    assert loaded["last_build"] == str(tmp_path / "some-build")
+    assert "could not record" in capsys.readouterr().err

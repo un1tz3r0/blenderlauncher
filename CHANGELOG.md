@@ -12,7 +12,8 @@ All notable changes to this project will be documented in this file.
   distro's PyGObject, links the commands into `$PREFIX/bin` and installs the data
   files to `~/.local` (or `/usr/local` as root). It records what it installed,
   so `--uninstall` removes exactly that, and sets the user's default handler for
-  `.blend` files.
+  `.blend` files. Installed desktop entries run `$PREFIX/bin/blenderlauncher-gui` by
+  absolute path, so they work when that directory is not on the session's PATH.
 - **Open .blend Files:** Blender Launcher is registered for `application/x-blender`
   and adds a MIME glob so `.blend1`, `.blend2`, … backups get that type too. File
   managers offer two *Open With* entries: **Blender Launcher** shows the window

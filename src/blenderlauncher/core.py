@@ -450,8 +450,11 @@ def recent_build_dir(download_dir, last_build=None, os_filter=None):
     build. Returns None when there is no extracted build at all."""
     if last_build and (pathlib.Path(last_build).expanduser() / "blender").exists():
         return pathlib.Path(last_build).expanduser()
+    # an interrupted extraction leaves a directory without the executable
     extracted = [
-        b for b in find_local_builds(download_dir, os_filter=os_filter).values() if b.extracted
+        b
+        for b in find_local_builds(download_dir, os_filter=os_filter).values()
+        if b.extracted and (pathlib.Path(b.extract_path) / "blender").exists()
     ]
     if not extracted:
         return None

@@ -556,16 +556,23 @@ class BlenderLauncherWindow(Adw.ApplicationWindow):
         """Open `path` with the most recently used build, or let the user choose one.
 
         Returns the Blender process when one was started."""
+        # read from disk: the CLI may have launched another build since this
+        # window loaded its settings
+        last_build = settings.load()["last_build"]
         extract_path = core.recent_build_dir(
             self.config["download_dir"],
-            self.config["last_build"],
+            last_build,
             os_filter=self.config["filter_os"] or core.detect_os(),
         )
         if extract_path is None:
             self.set_open_file(path)
             self._show_toast("No Blender build has been used yet \u2014 choose one")
             return None
-        return self._start_blender(extract_path, path)
+        proc = self._start_blender(extract_path, path)
+        if proc is None:
+            # it failed to start (and said why): keep the document for another build
+            self.set_open_file(path)
+        return proc
 
     def _rebuild_branch_menu(self):
         """Rebuild the branch filter dropdown menu from `self._known_branches`."""
@@ -647,12 +654,13 @@ class BlenderLauncherWindow(Adw.ApplicationWindow):
         except Exception as e:
             self._show_toast(f"Launch failed: {e}")
             return None
-        settings.record_last_build(self.config, extract_path)
+        watch_blender(proc, self._on_blender_exit)
         if blend_file is not None:
             self._show_toast(f"Opening {pathlib.Path(blend_file).name} (PID {proc.pid})")
         else:
             self._show_toast(f"Blender launched (PID {proc.pid})")
-        watch_blender(proc, self._on_blender_exit)
+        if not settings.record_last_build(self.config, extract_path):
+            self._show_toast("Could not save the most recently used build")
         return proc
 
     def _on_blender_exit(self, pid, status):
@@ -825,7 +833,7 @@ class BlenderLauncherApp(Adw.Application):
     def _open_headless(self, path, command_line):
         """Open `path` with the most recent build without showing any window.
 
-        Returns False when there is no usable build."""
+        Returns None once Blender started, otherwise why it could not."""
         config = settings.load()
         extract_path = core.recent_build_dir(
             config["download_dir"],
@@ -833,18 +841,18 @@ class BlenderLauncherApp(Adw.Application):
             os_filter=config["filter_os"] or core.detect_os(),
         )
         if extract_path is None:
-            return False
+            return "No Blender build has been used yet \u2014 choose one"
         try:
             proc = core.launch_blender(extract_path, path)
         except Exception as e:
             command_line.printerr(f"Launch failed: {e}\n")
-            return False
-        settings.record_last_build(config, extract_path)
+            return f"Launch failed: {e}"
         # stay alive until Blender exits: under Flatpak the sandbox, and
         # Blender with it, is torn down once this process quits
         self.hold()
         watch_blender(proc, lambda *_: self.release())
-        return True
+        settings.record_last_build(config, extract_path)  # best effort
+        return None
 
     def _window(self):
         load_css()
@@ -875,13 +883,16 @@ class BlenderLauncherApp(Adw.Application):
                 if win.open_with_recent_build(path) is None:
                     win.present()  # fell back to choosing a build
                 return 0
-            if self._open_headless(path, command_line):
+            failure = self._open_headless(path, command_line)
+            if failure is None:
                 return 0
-            # nothing to open it with yet: let the user choose a build
+            # no usable build: let the user choose one
+        else:
+            failure = None
 
         win = self._window()
         win.set_open_file(path)
-        if options.contains("open-recent"):
-            win._show_toast("No Blender build has been used yet \u2014 choose one")
+        if failure:
+            win._show_toast(failure)
         win.present()
         return 0
