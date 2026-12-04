@@ -55,8 +55,12 @@ root), builds the package into a private virtualenv, and installs the
 `blenderlauncher-gui` / `blenderlauncher-cli` commands, desktop entries, icons and
 `.blend` file associations. Despite the name it handles Debian/Ubuntu (apt),
 Fedora (dnf) and Arch (pacman) and their derivatives. It installs to `~/.local`,
-or to `/usr/local` when run as root (override with `PREFIX=...`). For a user
-install it also makes Blender Launcher the default app for `.blend` files.
+or to `/usr/local` when run as root (override with `PREFIX=...`). Desktop
+entries, icons and MIME data go where the desktop looks for them —
+`$XDG_DATA_HOME` (normally `~/.local/share`), or `/usr/local/share` as root —
+whatever the prefix (override with `DATADIR=...`). For a user install it also
+makes Blender Launcher the default app for `.blend` files. A failed update keeps
+the previously installed version working.
 
 ```bash
 ./install-ubuntu.sh               # from a checkout: install or update

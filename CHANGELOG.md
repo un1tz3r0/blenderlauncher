@@ -14,6 +14,9 @@ All notable changes to this project will be documented in this file.
   so `--uninstall` removes exactly that, and sets the user's default handler for
   `.blend` files. Installed desktop entries run `$PREFIX/bin/blenderlauncher-gui` by
   absolute path, so they work when that directory is not on the session's PATH.
+  Desktop data goes to `$XDG_DATA_HOME` (or `/usr/local/share` as root)
+  regardless of `PREFIX`, and an update keeps the working virtualenv until the
+  new one is fully installed.
 - **Open .blend Files:** Blender Launcher is registered for `application/x-blender`
   and adds a MIME glob so `.blend1`, `.blend2`, … backups get that type too. File
   managers offer two *Open With* entries: **Blender Launcher** shows the window
@@ -26,6 +29,8 @@ All notable changes to this project will be documented in this file.
 - **Last Used Build:** A `last_build` setting records the build each front-end
   last launched or prepared (only that key is written). `core.recent_build_dir()`
   resolves it, falling back to the newest extracted build.
+  Settings writes are now atomic (temp file + rename) and serialized with a
+  lock, so a GUI and CLI writing at once cannot lose each other's keys.
 - **CLI File Argument:** `blenderlauncher-cli [FILE]` opens a `.blend` file with
   the build it launches; `--recent/-R` uses the most recently used build without
   scraping or downloading.

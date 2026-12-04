@@ -1,8 +1,15 @@
+import contextlib
 import json
 import os
 import pathlib
 import shlex
 import sys
+import tempfile
+
+try:
+    import fcntl
+except ImportError:  # not POSIX: writes stay atomic, just not serialized
+    fcntl = None
 
 
 def _contract_home(path):
@@ -95,11 +102,44 @@ def load():
     return settings
 
 
+@contextlib.contextmanager
+def _locked():
+    """Hold an exclusive lock that serializes settings writers.
+
+    The GUI and the CLI (or two GUI instances) can write at the same time; the
+    lock keeps a read-modify-write such as `record_last_build()` from
+    interleaving with another write."""
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    if fcntl is None:
+        yield
+        return
+    with open(CONFIG_DIR / ".settings.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _write(settings):
+    """Replace the settings file atomically, so no reader ever sees it half written."""
+    fd, tmp = tempfile.mkstemp(dir=CONFIG_DIR, prefix=".settings-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(settings, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, CONFIG_FILE)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
 def save(settings):
     """Save settings to disk."""
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    with open(CONFIG_FILE, "w") as f:
-        json.dump(settings, f, indent=2)
+    with _locked():
+        _write(settings)
 
 
 def record_last_build(settings, extract_path):
@@ -113,16 +153,17 @@ def record_last_build(settings, extract_path):
     than getting in the way of the launch it records."""
     value = _contract_home(extract_path)
     settings["last_build"] = value
-    stored = {}
-    if CONFIG_FILE.exists():
-        try:
-            with open(CONFIG_FILE) as f:
-                stored = json.load(f)
-        except (json.JSONDecodeError, OSError):
-            stored = {}
-    stored["last_build"] = value
     try:
-        save(stored)
+        with _locked():
+            try:
+                with open(CONFIG_FILE) as f:
+                    stored = json.load(f)
+            except FileNotFoundError:
+                stored = {}
+            except json.JSONDecodeError:
+                stored = {}  # unreadable anyway; writes are atomic, so not a race
+            stored["last_build"] = value
+            _write(stored)
     except OSError as e:
         print(f"Warning: could not record the last used build in {CONFIG_FILE}: {e}", file=sys.stderr)
         return False

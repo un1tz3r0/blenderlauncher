@@ -128,3 +128,31 @@ def test_record_last_build_failure_does_not_raise(tmp_path, monkeypatch, capsys)
     assert settings.record_last_build(loaded, tmp_path / "some-build") is False
     assert loaded["last_build"] == str(tmp_path / "some-build")
     assert "could not record" in capsys.readouterr().err
+
+
+def test_concurrent_settings_writers_keep_every_key(tmp_path, monkeypatch):
+    # a GUI saving its whole config while CLIs record launches must never lose
+    # keys: no writer may see a truncated file and start from an empty dict
+    import threading
+
+    config_file = tmp_path / "settings.json"
+    monkeypatch.setattr(settings, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CONFIG_FILE", config_file)
+    gui_config = dict(settings.DEFAULTS, keep_versions=7)
+    settings.save(gui_config)
+
+    def gui():
+        for _ in range(200):
+            settings.save(gui_config)
+
+    def cli(n):
+        for i in range(200):
+            assert settings.record_last_build({}, tmp_path / f"build-{n}-{i}")
+
+    threads = [threading.Thread(target=gui)] + [threading.Thread(target=cli, args=(n,)) for n in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert json.loads(config_file.read_text())["keep_versions"] == 7
+    assert not list(tmp_path.glob(".settings-*.json"))  # no temp files left behind
