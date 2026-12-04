@@ -1,0 +1,14 @@
+[Desktop Entry]
+# "Open With" entry that opens a .blend file with the most recently used build
+# without showing the launcher window. The main entry offers the other choice,
+# picking a build in the window. NoDisplay keeps this one out of app menus.
+Name=Most Recently Used Blender Build
+Comment=Open with the Blender build that Blender Launcher used last
+Exec=blenderlauncher-gui --open-recent %f
+Icon=org.blenderlauncher.BlenderLauncher
+Terminal=false
+Type=Application
+NoDisplay=true
+MimeType=application/x-blender;
+StartupNotify=false
+StartupWMClass=org.blenderlauncher.BlenderLauncher
